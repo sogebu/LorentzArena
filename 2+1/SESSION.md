@@ -1,16 +1,16 @@
 # SESSION.md — LorentzArena 2+1
 
-最終更新: 2026-12-01 シグナリングの瞬断の直し (main に入れた、 **未 deploy**)。 その前 = 2026-05-26 棚卸し (= 5/16 7-commit deploy + active verify queue + open bugs のみ保持、 完了 bug + 過去 plan narrative は git log / plans/ / DESIGN.md へ defer、 `claude-config/CONVENTIONS.md §3` 80 行目安に追従)
+最終更新: 2026-12-01 シグナリングの瞬断の直しを deploy。 その前 = 2026-05-26 棚卸し (= 5/16 7-commit deploy + active verify queue + open bugs のみ保持、 完了 bug + 過去 plan narrative は git log / plans/ / DESIGN.md へ defer、 `claude-config/CONVENTIONS.md §3` 80 行目安に追従)
 
 > 📦 移した節 (5/16 batch の commit 表と 4 軸 sweep、 直近 plan + deploy 系譜、 「遠くに行って戻れない」 問題の着手済の commit) = [SESSION-archive.md](SESSION-archive.md) (verbatim)。
 
 ## 現在のステータス
 
-**本番最新 deploy**: 2026-05-16 build `16:51:17 JST` **5/16 多 commit batch** — 1 セッション内で 7 commits を deploy、 F1 mutual-freeze 修復 + 当日小修正群 + visual polish。 chronological order の commit 表 (各 commit の verify 状態を含む) = [SESSION-archive.md](SESSION-archive.md#deploy-batch-table)。
+**本番最新 deploy**: 2026-12-01 build `13:30:22 JST` — シグナリングの瞬断で対戦を止めない直し ([`design/network-recovery.md` 軸 10](design/network-recovery.md))。 その前 = 2026-11-25 build `08:14:58 JST` (Lobby の部屋名欄。 この行に記録が無かった) / 2026-05-16 build `16:51:17 JST` (5/16 多 commit batch = F1 mutual-freeze 修復 + 当日小修正群 + visual polish、 commit 表 = [SESSION-archive.md](SESSION-archive.md#deploy-batch-table))。
 
 **deploy 直後 transient (= F1 無関係)**: 5/16 16 時台に「繋がっては切れ + 両者ホスト」 を odakin 観察、 **テスト相手側の VPN 経由の NAT path 不整合** が原因と切り分け済 (= VPN 除去で復旧)。 設計議論は [`design/network-recovery.md §軸 9`](design/network-recovery.md) + 実装 plan は [`plans/2026-05-16-vpn-multi-tier-fallback.md`](plans/2026-05-16-vpn-multi-tier-fallback.md)。
 
-**main にあって未 deploy (2026-12-01)**: シグナリングの瞬断で対戦を止めない直し = [`design/network-recovery.md` 軸 10](design/network-recovery.md)。 現場の報告 (自分の PC をシグナリングサーバーにした Wi-Fi 上の対戦の途中で「ネットワーク接続が失われました」 が出て再読込が要った) を 1 台の中で再現し、 欠陥 7 つを直した。 画面の見え方が変わるのは 3 点 (画面を塞ぐ表示が出る条件 / 最初から届かないときの新しい表示 / 接続パネルの「接続ログをコピー」)。 **deploy の前に odakin が localhost で 3 点を見る** = `repro/2026-12-01-signaling-drop/run.sh serve` (操作の頁 http://127.0.0.1:9714/)。 再現と合否 = `repro/2026-12-01-signaling-drop/run.sh`。
+**2026-12-01 の deploy に入れたもの**: シグナリングの瞬断で対戦を止めない直し (欠陥 7 つ + 最初から届かないときの表示 + 接続パネルの「接続ログをコピー」)。 経緯・公開版で確かめたこと・残り = [`design/network-recovery.md` 軸 10](design/network-recovery.md)、 再現と合否 = `repro/2026-12-01-signaling-drop/run.sh` (`serve` = 人が見るための常駐)。
 
 ## 次セッション持ち越し (= 未 verify / 検討中 / 未解決)
 
@@ -18,9 +18,10 @@
 2. **「njqn9au3k」 9-char ID 表示の真因特定** (= cascade fix で改善されなければ別表示経路を追跡、 ControlPanel.resolveName / Overlays.tsx 周辺の grep)
 3. **Jellyfish hull dead state での触手挙動** (= dead = thrust 0 / alpha4 未渡しで Verlet rope tentacles が「だらりと垂れる」 想定だが未検証)
 4. **F1 残 flicker (= role swap) の長時間 verify**: F1 で mutual freeze は構造的解消、 hysteresis 2.0 で role swap も多くは吸収、 close-quarter 境界で残り flicker があるか long session test 必要
-5. **VPN 経由接続の multi-tier fallback** (= [`plans/2026-05-16-vpn-multi-tier-fallback.md`](plans/2026-05-16-vpn-multi-tier-fallback.md)) は**保留**。 あの計画は接続までの時間を延ばすので、 入室の途中の見張りが短いままだと 1 人だけのホストが増える。 見張りを直した版 (軸 10 の 5) を deploy した後、 VPN の上で測り直してから判断する (見張りの直しだけで直る見込みもある)
+5. **VPN 経由接続の multi-tier fallback** (= [`plans/2026-05-16-vpn-multi-tier-fallback.md`](plans/2026-05-16-vpn-multi-tier-fallback.md)) は**保留**。 あの計画は接続までの時間を延ばすので、 入室の途中の見張りが短いままだと 1 人だけのホストが増える。 見張りを直した版 (軸 10 の 5) は 2026-12-01 に deploy 済み。 VPN の上で測り直してから判断する (見張りの直しだけで直る見込みもある)
 6. **lerp 比率の微調整余地** (= PLC + spacetime marker 0.5 / hit debris 0.5)、 過剰なら 0.35-0.4 へ。 odakin 体感次第
-7. **軸 10 の残り** (詳細 = `design/network-recovery.md` 軸 10 の「残っているもの」): ホストの交代の順番が人によって食い違う瞬間 (10 秒で自己修復) / 公開の PeerServer での繋ぎ直しの確かめ / 実際の Wi-Fi の上での確かめ
+7. **軸 10 の残り** (詳細 = `design/network-recovery.md` 軸 10 の「残っているもの」): ホストの交代の順番が人によって食い違う瞬間 (就任直後の照合で 1 秒以内に自己修復) / 公開の PeerServer での繋ぎ直しの確かめ / 実際の Wi-Fi・実機 (スマホ) の上での確かめ
+8. **favicon の 404** (`index.html` が `/vite.svg` を指すが file が無い。 前からある。 見た目だけ)
 
 ## Bug ledger (= 残存 open のみ、 完了 ✅ は git log + DESIGN.md へ)
 
