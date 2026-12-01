@@ -191,9 +191,23 @@ VITE_WS_RELAY_URL=wss://relay.example.com
 
 ---
 
+## When the signaling connection drops
+
+The PeerServer is only used to introduce players; game data flows peer-to-peer. If the signaling WebSocket drops (Wi‑Fi blip, server restart, laptop sleep), the game keeps playing as long as a peer is still connected, and the app reconnects to the PeerServer on its own (5 → 10 → 20 → 30 s backoff). The connection panel shows "Signaling: Reconnecting..." meanwhile.
+
+The full-screen "Network connection lost" overlay appears only when signaling stays down **and** no live peer remains for 10 s; it disappears by itself once signaling is back. If the PeerServer was never reachable, the overlay says "Cannot reach the signaling server" and keeps retrying.
+
+When something goes wrong in the field, press **Copy connection log** at the bottom of the connection panel and send the text: it lists signaling state changes, error types, per-peer connection events and host changes (no addresses, server names or room names).
+
+Design notes and the reproduction harness: [`2+1/design/network-recovery.md`](../2+1/design/network-recovery.md) (axis 10), [`2+1/repro/2026-12-01-signaling-drop/`](../2+1/repro/2026-12-01-signaling-drop/README.md).
+
+---
+
 ## Host migration
 
 Automatic recovery when the host disconnects. Works with both PeerJS and WS Relay.
+
+> Parts of this section predate later changes (current heartbeat: 1 s ping / 2.5 s timeout; a joining client waits up to 15 s for the first ping before treating the host as gone; `hostMigration` messages were removed). The current behavior is in [`2+1/docs/architecture.md`](../2+1/docs/architecture.md) and [`2+1/design/network-recovery.md`](../2+1/design/network-recovery.md).
 
 ### Disconnect detection: heartbeat
 

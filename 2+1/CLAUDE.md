@@ -23,6 +23,8 @@ pnpm run analyze               # バンドルサイズ分析
 
 現有 test: `worldLine.test.ts` (光円錐交差 binary search regression 11 本)、`messageHandler.test.ts` (phaseSpace migration gap 4 本)、`snapshot.test.ts` (applySnapshot migration path 4 本 + buildSnapshot LH ownerId rewrite 1 本)、`LightConeRenderer.test.ts` (判別式 3 regime)。
 
+接続 (シグナリングの切断・ホストの交代・入室) の振る舞いは、 1 台の中で PeerServer と画面なしのブラウザを立てて自動で合否を出す道具で確かめる = [`repro/2026-12-01-signaling-drop/`](repro/2026-12-01-signaling-drop/README.md) (`./run.sh` で全部、 `./run.sh serve` で人が線を切って見る頁)。 PeerProvider / PeerManager を直したら回す。
+
 物理コア (pure 関数) の TDD 運用 (旧実装 `*Linear` 残存 → test 先行 → 新実装切替) は `design/rendering.md` §「worldLine.history サイズ」 + メタ原則 M15/M17。
 
 ## テスト・デプロイの使い分け
