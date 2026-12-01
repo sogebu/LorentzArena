@@ -262,15 +262,22 @@ export interface GameState {
    * disconnecting from server` で stuck) になるため、 user に「再読込」 を促す escape hatch。
    *
    * 設計: `webglContextLost` と同型の boolean flag、 `SignalingLostOverlay` が subscribe して
-   * modal 表示。 `peerStatus.status === 'disconnected' | 'error'` が 10 秒以上持続したら
-   * `PeerProvider` の useEffect が立てる (= `peer-unavailable` の room discovery transient は
-   * 除外、 PeerManager.ts L74 comment 参照)。 詳細思想: `design/network-recovery.md` 軸 2
-   * (escape hatch 軸) + 軸 3 (H3: PeerJS WebSocket 切断後の再接続困難)。
+   * modal 表示。 詳細思想: `design/network-recovery.md` 軸 2 (escape hatch 軸) + 軸 3
+   * (H3: PeerJS WebSocket 切断後の再接続困難)。
    *
-   * Bug 11 plan 候補 (e) として 2026-05-05 導入。 (a)/(d) deploy までの安全網 + permanent な
-   * 全 mode 対称 escape hatch。
+   * 立つ条件 (2026-12、 軸 10 で絞った): シグナリングが戻らない (`disconnected` か致命的な
+   * error) **かつ** 生きている対戦相手が 1 人も居ない状態が 10 秒続いたとき。 相手が生きて
+   * いる間は立てない (対戦は P2P で続けられる)。 戻れば `PeerProvider` が自動で下ろす。
+   *
+   * Bug 11 plan 候補 (e) として 2026-05-05 導入。
    */
   signalingDead: boolean;
+  /**
+   * `signalingDead` が立ったとき、 このタブがシグナリングサーバーに一度も繋がって
+   * いなかったか。 true なら「届きません」 (最初から届かない)、 false なら「接続が
+   * 失われました」 (繋がった後に切れた) の文面を出す。
+   */
+  signalingNeverConnected: boolean;
   /**
    * Canvas remount 用の generation counter。 WebGL context loss 検知のたびに increment、
    * 各 `<Canvas key="...">` に含めることで React が Canvas を unmount + mount し直し、 R3F
@@ -358,6 +365,7 @@ export interface GameState {
   setCausalityJumping: (v: boolean) => void;
   setWebglContextLost: (v: boolean) => void;
   setSignalingDead: (v: boolean) => void;
+  setSignalingNeverConnected: (v: boolean) => void;
   /**
    * Bug 11 candidate (a) signaling layer 経路: PeerProvider が peer-unavailable
    * 等の signaling layer signal を受けた時に呼ぶ。 useStaleDetection が mount 時に
@@ -469,6 +477,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   causalityJumping: false,
   webglContextLost: false,
   signalingDead: false,
+  signalingNeverConnected: false,
   canvasGeneration: 0,
   displayNames: new Map(),
   playerViewModes: new Map(),
@@ -516,6 +525,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   setCausalityJumping: (v) => set({ causalityJumping: v }),
   setWebglContextLost: (v) => set({ webglContextLost: v }),
   setSignalingDead: (v) => set({ signalingDead: v }),
+  setSignalingNeverConnected: (v) => set({ signalingNeverConnected: v }),
   // 初期値 no-op、 useStaleDetection mount で実 closure (= staleFrozenAtRef を変更
   // して syncStoreMirror) を register。 mount 前に呼ばれても safe (= no-op)。
   markStaleId: () => {},

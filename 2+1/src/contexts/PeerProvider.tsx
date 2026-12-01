@@ -14,6 +14,7 @@ import {
   getTurnCredentialUrlFromEnv,
   getWsRelayUrlFromEnv,
 } from "../config/peer";
+import { logConnectionEvent } from "../services/connectionLog";
 import { fetchTurnCredentials } from "../services/turnCredentials";
 import {
   colorForJoinOrder,
@@ -92,6 +93,15 @@ interface PeerProviderProps {
 // 誤検知寄りに振って切断検知を高速化。
 const HEARTBEAT_INTERVAL = 1000; // Host sends ping every 1s
 const HEARTBEAT_TIMEOUT = 2500; // Client triggers migration after 2.5s without ping
+// 入室の期限: ホストとまだ繋がっていない間 (入口 → redirect → ホストとの接続 → 最初の ping)
+// は HEARTBEAT_TIMEOUT で見張らない。 回線が遅いと接続だけで数秒かかり、 2.5 秒で見張ると
+// 「ホストが落ちた」 と早合点して 1 人だけのホストになる (同じ部屋にホストが 2 人)。
+// 今のホストから最初の ping が届くまではこの期限で待ち、 過ぎたら従来どおり migration の
+// 経路 (入口を探し直す → だめなら 1 人で始める) に入る。
+const JOIN_TIMEOUT = 15000;
+// シグナリングが戻らず、 かつ生きている相手が居ない状態がこれだけ続いたら、 画面を塞ぐ
+// 表示 (SignalingLostOverlay) を出す。
+const SIGNALING_DEAD_DELAY = 10000;
 const BEACON_TIMEOUT = 8000; // Beacon fallback: give up and become solo host
 const ELECTED_HOST_TIMEOUT = 10000; // Wait for elected host before beacon fallback
 const REDIRECT_TIMEOUT = 10000; // Wait for redirected host before retrying beacon
@@ -125,6 +135,12 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
   const wsRelayUrl = useMemo(() => getWsRelayUrlFromEnv(), []);
   const turnCredentialUrl = useMemo(() => getTurnCredentialUrlFromEnv(), []);
   const localIdRef = useRef(Math.random().toString(36).substring(2, 11));
+  // このタブがシグナリングサーバーに一度でも繋がったか。 繋がる前に届かないのと、
+  // 繋がった後に切れるのとでは、 出す表示を分ける (SignalingLostOverlay)。
+  const everOpenRef = useRef(false);
+  // app 層で「応答なし」 と認定された peer。 画面を塞ぐ表示を出すかどうかの判定
+  // (生きている相手が居るか) に使う。
+  const staleFrozenIds = useGameStore((s) => s.staleFrozenIds);
 
   // Dynamic TURN credentials fetched from Cloudflare Worker.
   const [dynamicIceServers, setDynamicIceServers] = useState<
@@ -270,14 +286,26 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
     let gamePm: PeerManager<Message> | null = null;
     const localId = localIdRef.current;
 
-    // Step 1: ビーコン ID (la-{roomName}) の取得を試みる
+    // Step 1: ビーコン ID (la-{roomName}) の取得を試みる。
+    // autoReconnect: サーバーに最初から届かない場合も、 届くまで自分で試し直す。
     const beaconPm = new PeerManager<Message>(
       roomPeerId,
       buildPeerOptionsFromEnv(dynamicIceServers),
+      { autoReconnect: true, label: "beacon" },
     );
 
+    // 「開通したら入室する」 の処理は最初の 1 回だけ。 PeerManager はシグナリングが
+    // 繋がり直すたびに `open` を知らせるので、 ここで止めないと入室の手順 (ゲーム PM の
+    // 作成・ホスト就任) が再接続のたびに走る。
+    let beaconOpened = false;
+    let gameJoined = false;
+    let abandoned = false; // クライアントに回った後・入口を手放した後の遅れた status を捨てる
+
     beaconPm.onPeerStatusChange((status) => {
+      if (abandoned) return;
       if (status.status === "open") {
+        if (beaconOpened) return;
+        beaconOpened = true;
         // ビーコン取得成功 → このルームの最初のピア（ホスト）
         ownedBeacon = false; // beaconRef に移譲
         beaconRef.current = beaconPm;
@@ -286,12 +314,16 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
         gamePm = new PeerManager<Message>(
           localId,
           buildPeerOptionsFromEnv(dynamicIceServers),
+          { autoReconnect: true, retryIdTaken: true, label: "game" },
         );
 
         const gpm = gamePm; // local binding for closure (gamePm is non-null here)
         gpm.onPeerStatusChange((gameStatus) => {
           setPeerStatus(gameStatus);
           if (gameStatus.status === "open") {
+            if (gameJoined) return;
+            gameJoined = true;
+            everOpenRef.current = true;
             ownedGame = false; // setPeerManager に移譲
             gpm.setAsBeaconHolder();
             setMyId(localId);
@@ -318,8 +350,9 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
                 hostId: localId,
               } as Message);
             }
-          } else if (gameStatus.status === "error") {
-            // ゲーム PM 失敗 → ビーコンも解放して他ピアがホストになれるようにする
+          } else if (gameStatus.status === "error" && !gameJoined) {
+            // 入室の前にゲーム PM が失敗 → ビーコンも解放して他ピアがホストになれるようにする。
+            // 入室の後の error ではビーコンを手放さない (シグナリングは自動で繋ぎ直す)。
             if (beaconRef.current) {
               beaconRef.current.destroy();
               beaconRef.current = null;
@@ -332,12 +365,30 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
         status.status === "error" &&
         status.type === "unavailable-id"
       ) {
-        // 既にビーコンが存在 → クライアントモードへ
-        ownedBeacon = false;
-        beaconPm.destroy();
-        setConnectionPhase("connecting-client");
-      } else if (status.status === "error") {
-        // その他のエラー（ネットワーク障害等）→ UI に表示
+        if (!beaconOpened) {
+          // 既にビーコンが存在 → クライアントモードへ
+          abandoned = true;
+          ownedBeacon = false;
+          beaconPm.destroy();
+          setConnectionPhase("connecting-client");
+        } else if (beaconRef.current === beaconPm) {
+          // シグナリングが切れている間に、 別のホストが入口を取った。 取り返しに行かず
+          // 手放して、 beacon effect の contention 処理 (再取得 → だめなら降格) に任せる。
+          // eslint-disable-next-line no-console
+          console.log(
+            "[PeerProvider] Beacon lost to another host during signaling outage — releasing",
+          );
+          abandoned = true;
+          beaconPm.destroy();
+          beaconRef.current = null;
+          setRoleVersion((v) => v + 1);
+        }
+      } else if (
+        !beaconOpened &&
+        (status.status === "error" || status.status === "disconnected")
+      ) {
+        // サーバーにまだ届いていない (ネットワーク障害等) → UI に表示。
+        // beaconPm は届くまで自分で試し直す。
         setPeerStatus(status);
       }
     });
@@ -367,11 +418,20 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
     const pm = new PeerManager<Message>(
       localId,
       buildPeerOptionsFromEnv(dynamicIceServers),
+      { autoReconnect: true, retryIdTaken: true, label: "game" },
     );
+
+    // 入室の手順は最初の開通の 1 回だけ。 シグナリングが繋がり直したときに走らせると、
+    // 送り先 (beaconHolderId) が本当のホストから入口の ID に書き換わり、 ゲームのデータが
+    // どこにも届かなくなる。
+    let joined = false;
 
     pm.onPeerStatusChange((status) => {
       setPeerStatus(status);
       if (status.status === "open") {
+        if (joined) return;
+        joined = true;
+        everOpenRef.current = true;
         // シグナリング接続OK → ビーコン (la-{roomName}) に接続して redirect を待つ
         owned = false;
         pm.setBeaconHolderId(roomPeerId);
@@ -504,6 +564,10 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
   // - reconnect は instance 内 logic、 caller 側は state を変えない
   // - peerStatus が "open" に復帰したら (e) 経路 (10 sec timeout) もリセットされる
   // - reconnectTriggeredRef を set して Stage 8-C mesh-ish recovery の trigger に使う
+  // - 2026-12 (軸 10): PeerJS 側は PeerManager が自分で繋ぎ直しを回す (autoReconnect。
+  //   間隔を空けた再試行・応答なしの試行の打ち切り・開通の確かめ)。 ここの呼び出しは
+  //   「試行が進んでいることの保証」 で、 進んでいれば何もしない。 WS Relay は従来どおり
+  //   ここからの 1 回の呼び出しで繋ぎ直す。
   const reconnectTriggeredRef = useRef(false);
   useEffect(() => {
     if (!peerManager) return;
@@ -547,6 +611,18 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
     const recent = peerOrderRef.current.slice(-8);
     const connectedIds = new Set(peerManager.getConnectedPeerIds());
     const myIdValue = peerManager.id();
+    // シグナリングだけが切れて戻った場合 (= ホストとの接続は生きたまま) は star が
+    // 無傷なので、 既知 peer への直接接続を増やさない。 この経路は post-split (= ホストを
+    // 見失った) の救済用。 シグナリングの繋ぎ直しが成功するようになった (軸 10) ので、
+    // ここで絞らないと瞬断のたびに client 同士の接続が増える。
+    const hostId = peerManager.getBeaconHolderId();
+    if (
+      !peerManager.getIsBeaconHolder() &&
+      hostId !== undefined &&
+      connectedIds.has(hostId)
+    ) {
+      return;
+    }
     for (const id of recent) {
       if (id === myIdValue) continue;
       if (connectedIds.has(id)) continue;
@@ -571,26 +647,40 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
   // - `error.type === 'ws_error' | 'relay_error' | 'config_error'` は WS Relay 系の error
   //   経路で、 既存の Auto-fallback useEffect が transport 切替で吸収する設計。 こちらの
   //   modal trigger 対象から外す
+  //
+  // 2026-12 (軸 10) で条件を絞った: シグナリングは「新しい相手と引き合わせる窓口」 で、
+  // 対戦中のデータは P2P で流れる。 シグナリングが落ちていても相手が生きていれば対戦は
+  // 続けられるので、 画面は塞がない (接続パネルの 1 行だけ)。 塞ぐのは
+  // 「シグナリングが戻らない かつ 生きている相手が 1 人も居ない」 が続いたときだけ。
+  // その間も PeerManager は繋ぎ直しを続け、 戻れば表示は自動で消える。
+  const signalingDown =
+    peerStatus.status === "disconnected" ||
+    (peerStatus.status === "error" &&
+      peerStatus.type !== "unavailable-id" &&
+      peerStatus.type !== "ws_error" &&
+      peerStatus.type !== "relay_error" &&
+      peerStatus.type !== "config_error");
+  const hasLivePeer = connections.some(
+    (c) => c.open && c.id !== roomPeerId && !staleFrozenIds.has(c.id),
+  );
+  const isolated = signalingDown && !hasLivePeer;
   useEffect(() => {
-    const setSignalingDead = useGameStore.getState().setSignalingDead;
-    if (peerStatus.status === "open" || peerStatus.status === "connecting") {
-      setSignalingDead(false);
-      return;
-    }
-    if (
-      peerStatus.status === "error" &&
-      (peerStatus.type === "unavailable-id" ||
-        peerStatus.type === "ws_error" ||
-        peerStatus.type === "relay_error" ||
-        peerStatus.type === "config_error")
-    ) {
+    const store = useGameStore.getState();
+    if (!isolated) {
+      store.setSignalingDead(false);
       return;
     }
     const timeoutId = setTimeout(() => {
-      useGameStore.getState().setSignalingDead(true);
-    }, 10000);
+      logConnectionEvent(
+        "overlay",
+        everOpenRef.current ? "signaling-lost" : "signaling-unreachable",
+      );
+      const s = useGameStore.getState();
+      s.setSignalingNeverConnected(!everOpenRef.current);
+      s.setSignalingDead(true);
+    }, SIGNALING_DEAD_DELAY);
     return () => clearTimeout(timeoutId);
-  }, [peerStatus]);
+  }, [isolated]);
 
   // Host: proactively broadcast peerList when connections change.
   // Also update peerOrderRef on the host side.
@@ -697,10 +787,30 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
     // Listen for ping messages to update lastPingRef
     lastPingRef.current = Date.now();
     migrationTriggeredRef.current = false;
+    // 今のホストから ping を 1 回でも受けたか。 受けるまでは入室の途中なので、 見張りの
+    // 期限は JOIN_TIMEOUT (上の定数の説明)。
+    let gotFirstPing = false;
 
-    peerManager.onMessage("heartbeat", (_senderId, msg) => {
+    peerManager.onMessage("heartbeat", (senderId, msg) => {
       if (!isPingMessage(msg)) return;
       lastPingRef.current = Date.now();
+      gotFirstPing = true;
+      // 見張りの掛け直し: migration で「新しいホストを待つ」 に入った後、 そのホストから
+      // ping が届いたら migration は終わり。 ここで戻さないと見張りが止まったままになり、
+      // 次にホストが抜けたときに気づけない (ホスト不在のまま取り残される)。
+      if (
+        migrationTriggeredRef.current &&
+        senderId === peerManager.getBeaconHolderId()
+      ) {
+        // eslint-disable-next-line no-console
+        console.log("[PeerProvider] New host is alive:", senderId, "— watchdog re-armed");
+        logConnectionEvent("migration", `new host alive ${senderId}`);
+        migrationTriggeredRef.current = false;
+        // 「選ばれたホストが繋いで来なければ入口を探し直す」 の待ちも、 ここで役目を終える。
+        // 残しておくと、 この後すぐ次の migration が始まったときに古い待ちが割り込む。
+        migrationTimerCleanupRef.current?.();
+        migrationTimerCleanupRef.current = null;
+      }
       // Adopt host's latest peerOrder so all clients run the next migration
       // election on an identical list. Matches the existing peerList handler:
       // peers array = host's non-self connected peers (self IS included here
@@ -727,7 +837,12 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
         peerManager.setBeaconHolderId(newHostId);
         peerManager.connect(newHostId);
         lastPingRef.current = Date.now(); // reset heartbeat for new host
+        gotFirstPing = false; // 新しいホストとの接続はこれから = 入室の期限で待つ
         migrationTriggeredRef.current = false;
+        // 行き先が名指しで決まったので、 「選ばれたホストを待つ」 の待ちは要らない。
+        // 残すと 10 秒後に入口を探し直し、 繋がっているホストに繋ぎ直すことになる。
+        migrationTimerCleanupRef.current?.();
+        migrationTimerCleanupRef.current = null;
       }
     });
 
@@ -822,11 +937,18 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
     const timer = setInterval(() => {
       if (migrationTriggeredRef.current) return;
       const elapsed = Date.now() - lastPingRef.current;
-      if (elapsed < HEARTBEAT_TIMEOUT) return;
+      if (elapsed < (gotFirstPing ? HEARTBEAT_TIMEOUT : JOIN_TIMEOUT)) return;
 
-      // Host heartbeat timeout — trigger migration
+      // Host heartbeat timeout — trigger migration.
+      // 見張り (この interval) は止めない: 「新しいホストを待つ」 の後にそのホストから
+      // ping が届けば、 上の heartbeat handler が migrationTriggeredRef を戻して見張りを
+      // 掛け直す。 それ以外の出口 (自分がホストになる・入口を探し直す) は roleVersion が
+      // 変わって effect ごと作り直される。
       migrationTriggeredRef.current = true;
-      clearInterval(timer);
+      logConnectionEvent(
+        "migration",
+        gotFirstPing ? "host heartbeat timeout" : "join timeout (no ping from host yet)",
+      );
 
       // Clean up stale connection to old host
       const oldHostId = peerManager.getBeaconHolderId();
@@ -1049,10 +1171,20 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
       });
     };
 
+    // 取得の途中 (まだ beaconRef に入っていない) の beacon。 cleanup で閉じるために持つ。
+    let pendingBeacon: PeerManager<Message> | null = null;
+
     const tryBeacon = () => {
       if (cancelled) return;
       const opts = buildPeerOptionsFromEnv(dynamicIceServers);
-      const beacon = new PeerManager<Message>(roomPeerId, opts);
+      // autoReconnect: 入口の接続もシグナリングが切れたら自分で繋ぎ直す。 これが無いと、
+      // 一度切れた後は部屋に新しい人が入れなくなる。
+      const beacon = new PeerManager<Message>(roomPeerId, opts, {
+        autoReconnect: true,
+        label: "beacon",
+      });
+      pendingBeacon = beacon;
+      let acquired = false;
 
       beacon.onPeerStatusChange((status) => {
         if (cancelled) {
@@ -1060,6 +1192,9 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
           return;
         }
         if (status.status === "open") {
+          if (acquired) return; // 繋がり直しただけ
+          acquired = true;
+          pendingBeacon = null;
           beaconFailCount = 0;
           // eslint-disable-next-line no-console
           console.log("[PeerProvider] Beacon acquired:", roomPeerId, "→ redirecting to", actualHostId);
@@ -1077,6 +1212,10 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
             }
           });
         } else if (status.status === "error" && status.type === "unavailable-id") {
+          // 取得の失敗、 または取得済みの入口をシグナリング断の間に別のホストに取られた。
+          // どちらも同じ扱い: 手放して再取得を試み、 続けて取れなければ降格を検討する。
+          if (pendingBeacon === beacon) pendingBeacon = null;
+          if (beaconRef.current === beacon) beaconRef.current = null;
           beacon.destroy();
           beaconFailCount++;
           if (!cancelled) {
@@ -1111,6 +1250,10 @@ export const PeerProvider = ({ children, roomName }: PeerProviderProps) => {
     return () => {
       cancelled = true;
       clearTimeout(retryTimer);
+      if (pendingBeacon) {
+        pendingBeacon.destroy();
+        pendingBeacon = null;
+      }
       if (beaconRef.current) {
         beaconRef.current.destroy();
         beaconRef.current = null;

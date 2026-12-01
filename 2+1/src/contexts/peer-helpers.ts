@@ -259,9 +259,17 @@ export const discoverBeaconHolder = (params: {
     if (done) return;
     if (status.status === "open") {
       pm.connect(params.roomPeerId);
-    } else if (status.status === "error") {
+    } else if (status.status === "error" || status.status === "disconnected") {
+      // probe は使い捨て (自動の再接続なし)。 サーバーに届かない / 切れたら打ち切る。
       finish(params.onInconclusive);
     }
+  });
+
+  // 入口 (la-{roomName}) が PeerServer に居ない。 PeerManager はこれをシグナリングの
+  // error と数えない (線は開いたまま) ので、 個別の通知で受けて timeout を待たずに打ち切る。
+  pm.onPeerUnavailable((peerId) => {
+    if (done) return;
+    if (peerId === params.roomPeerId) finish(params.onInconclusive);
   });
 
   pm.onMessage("discovery", (_senderId, msg) => {

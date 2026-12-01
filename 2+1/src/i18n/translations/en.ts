@@ -23,8 +23,12 @@ export const en: Record<TranslationKey, string> = {
   // Signaling layer (PeerJS WebSocket) lost overlay
   "signalingLost.title": "Network connection lost",
   "signalingLost.body":
-    "The connection dropped (likely PC sleep or network outage) and could not be re-established. Click \"Reload\" to reconnect.",
+    "The connection dropped (likely PC sleep or network outage). Reconnecting automatically. If it does not come back, click \"Reload\" to start over.",
   "signalingLost.reloadButton": "Reload",
+  // The signaling server has never been reached from this tab
+  "signalingUnreachable.title": "Cannot reach the signaling server",
+  "signalingUnreachable.body":
+    "The server that introduces players to each other has not been reached yet. Retrying automatically. Check your Wi-Fi, your connection, and the server.",
   // Tutorial overlay (mobile only, shown once per browser)
   "tutorial.title": "Controls",
   "tutorial.swipeHorizontal": "Horizontal swipe: Turn",
@@ -86,7 +90,7 @@ export const en: Record<TranslationKey, string> = {
   "connect.expand": "Expand",
   "connect.signaling.ok": "Signaling: Connected",
   "connect.signaling.connecting": "Signaling: Connecting...",
-  "connect.signaling.disconnected": "Signaling: Disconnected",
+  "connect.signaling.disconnected": "Signaling: Reconnecting...",
   "connect.signaling.error": "Signaling: Error",
   "connect.signaling.unknown": "Signaling: Unknown",
   "connect.transport": "Transport",
@@ -108,6 +112,10 @@ export const en: Record<TranslationKey, string> = {
   "connect.peerStale": "no response",
   "connect.peerClosed": "not connected",
   "connect.networkSettings": "Network settings (env)",
+  // Copy the in-memory connection log to the clipboard
+  "connect.copyLog": "Copy connection log",
+  "connect.copyLogDone": "Copied",
+  "connect.copyLogFailed": "Could not copy",
   // Lobby
   "lobby.title": "Lorentz Arena",
   "lobby.subtitle": "Relativistic Multiplayer Arena",

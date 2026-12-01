@@ -1,10 +1,42 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { usePeer } from "../hooks/usePeer";
+import { getConnectionLogText } from "../services/connectionLog";
 import { useGameStore } from "../stores/game-store";
 import { isTouchDevice } from "./game/hud/utils";
 
 const AUTO_MINIMIZE_MS = 5000;
+
+declare const __BUILD_TIME__: string;
+
+/**
+ * clipboard に text を書く。 `navigator.clipboard` は安全な文脈 (https / localhost) で
+ * しか使えないので、 LAN の http で開いた場合は textarea + execCommand に落とす。
+ */
+const copyText = async (text: string): Promise<boolean> => {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+};
 
 const Connect = () => {
   const {
@@ -26,6 +58,33 @@ const Connect = () => {
   // canonical state、 useStaleDetection の syncStoreMirror 経由で常時 mirror。
   const stale = useGameStore((s) => s.staleFrozenIds);
   const [isMinimized, setIsMinimized] = useState(false);
+  // 接続ログのコピーの結果 (ボタンの文字を 2 秒だけ変える)
+  const [copyState, setCopyState] = useState<"idle" | "done" | "failed">(
+    "idle",
+  );
+  const handleCopyLog = async () => {
+    // 見出しに入れるのは build 値・通信方式・役割・乱数の ID だけ。 サーバーの名前・
+    // アドレス・部屋名は入れない (connectionLog.ts の方針)。
+    const role =
+      connectionPhase === "connected" ? (isHost ? " (host)" : " (client)") : "";
+    const peers = connections
+      .map(
+        (c) =>
+          `${c.id}:${c.open ? (stale.has(c.id) ? "stale" : "open") : "closed"}`,
+      )
+      .join(" ");
+    const text = getConnectionLogText([
+      `build: ${__BUILD_TIME__} JST`,
+      `transport: ${activeTransport}`,
+      `phase: ${connectionPhase}${role}`,
+      `my id: ${myId ?? "-"}`,
+      `signaling now: ${peerStatus.status}${peerStatus.status === "error" ? ` ${peerStatus.type ?? ""}` : ""}`,
+      `peers now: ${peers || "-"}`,
+    ]);
+    const ok = await copyText(text);
+    setCopyState(ok ? "done" : "failed");
+    setTimeout(() => setCopyState("idle"), 2000);
+  };
   // マウント後 AUTO_MINIMIZE_MS で自動最小化。mobile 限定: PC はパネル常時展開。
   // ユーザーが 1 回でも手動操作したら以降発動しない。
   const userInteractedRef = useRef(false);
@@ -196,6 +255,27 @@ const Connect = () => {
               )}
             </div>
           </details>
+
+          {/* 接続の記録: 切れたときに何が起きたかを後から確かめるためのもの。
+              端末の中の直近の出来事だけで、 アドレスは入らない。 */}
+          <button
+            type="button"
+            className="copy-log-button"
+            onClick={handleCopyLog}
+            style={{
+              marginTop: "8px",
+              padding: "2px 8px",
+              fontSize: "0.8em",
+              backgroundColor: "transparent",
+              border: "1px solid rgba(255, 255, 255, 0.3)",
+            }}
+          >
+            {copyState === "done"
+              ? t("connect.copyLogDone")
+              : copyState === "failed"
+                ? t("connect.copyLogFailed")
+                : t("connect.copyLog")}
+          </button>
         </>
       )}
     </div>

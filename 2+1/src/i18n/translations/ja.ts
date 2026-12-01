@@ -26,8 +26,12 @@ export const ja = {
   // Signaling layer (PeerJS WebSocket) lost overlay
   "signalingLost.title": "ネットワーク接続が失われました",
   "signalingLost.body":
-    "PC のスリープや回線断で接続が切れたまま復帰できなくなりました。 「再読込」 で接続をやり直してください。",
+    "PC のスリープや回線断で接続が切れました。 自動で再接続を試みています。 戻らないときは「再読込」 で接続をやり直してください。",
   "signalingLost.reloadButton": "再読込",
+  // シグナリングサーバーに最初から届かないとき (一度も繋がっていない)
+  "signalingUnreachable.title": "シグナリングサーバーに届きません",
+  "signalingUnreachable.body":
+    "対戦相手と引き合わせるサーバーにまだ繋がっていません。 自動で試し直しています。 Wi-Fi や回線、 サーバーの状態を確かめてください。",
   // Tutorial overlay (mobile only, shown once per browser)
   "tutorial.title": "操作方法",
   "tutorial.swipeHorizontal": "左右スワイプ：方向転換",
@@ -95,7 +99,7 @@ export const ja = {
   "connect.expand": "展開",
   "connect.signaling.ok": "シグナリング: 接続OK",
   "connect.signaling.connecting": "シグナリング: 接続中...",
-  "connect.signaling.disconnected": "シグナリング: 切断",
+  "connect.signaling.disconnected": "シグナリング: 再接続中...",
   "connect.signaling.error": "シグナリング: エラー",
   "connect.signaling.unknown": "シグナリング: 状態不明",
   "connect.transport": "通信方式",
@@ -119,6 +123,10 @@ export const ja = {
   "connect.peerStale": "応答なし",
   "connect.peerClosed": "未接続",
   "connect.networkSettings": "ネットワーク設定(env)",
+  // 接続の記録 (端末の中の直近の出来事) を clipboard に写す
+  "connect.copyLog": "接続ログをコピー",
+  "connect.copyLogDone": "コピーしました",
+  "connect.copyLogFailed": "コピーできませんでした",
   // Lobby
   "lobby.title": "Lorentz Arena",
   "lobby.subtitle": "相対論的マルチプレイヤー対戦アリーナ",
