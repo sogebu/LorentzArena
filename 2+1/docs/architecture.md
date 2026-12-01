@@ -30,14 +30,17 @@
 ## ネットワーク (`src/services/`, `src/contexts/`)
 
 - `PeerManager.ts` — PeerJS/WebRTC ラッパー。**注意: `onPeerStatusChange` / `onConnectionChange` は上書き式 (最後の 1 コールバックのみ有効)。`onMessage` はキー付き Map で複数登録可能**
+  - シグナリングの状態 (`PeerServerStatus`) は「PeerServer との線が開いているか」 だけを表す。 相手が居ない (`peer-unavailable`) のような、 PeerJS が Peer を閉じない error は状態を変えない
+  - `autoReconnect`: シグナリングが切れたら自分で繋ぎ直す (5 → 10 → 20 → 30 秒の間隔、 応答なしの試行は 8 秒で捨てる、 サーバーが開通を知らせない繋ぎ直しは WebSocket の状態で確かめる)。 ゲーム用と部屋の入口 (beacon) の両方に付ける。 使い捨ての probe には付けない。 経緯 = `design/network-recovery.md` 軸 10
 - `WsRelayManager.ts` — WebSocket Relay フォールバック
-- `PeerProvider.tsx` — 自動接続 + ホストマイグレーション
+- `PeerProvider.tsx` — 自動接続 + ホストマイグレーション。 「開通したら入室する」 の処理は最初の開通の 1 回だけ (繋がり直しでは走らせない)
+- `connectionLog.ts` — 接続の記録 (端末の中の直近 400 件)。 接続パネルの「接続ログをコピー」 で取り出す。 アドレス・サーバーの名前・部屋名は入れない
 
 **自動接続フロー**: START を押すと PeerProvider がマウント → 接続開始。`#room=name` または Lobby の部屋名欄で部屋分離 (`components/roomName.ts` で PeerJS の ID 規則に正規化、START 時に hash へ書き戻し、空欄は `default`)。最初に `la-{roomName}` ビーコンを取得した人がホスト。全員ランダム ID でゲーム接続、`la-{roomName}` は発見専用 (redirect 送信)。
 
 **プレイヤー初期化**: ホストは START 直後に自己初期化 (`OFFSET = Date.now()/1000` で座標時間 t ≈ 0 から開始)。新規 join client は beacon holder から `snapshot` で `hostTime` を受け取りスポーン (Authority 解体 Stage F-1 で `syncTime` 廃止、snapshot に統合)。
 
-**ホストマイグレーション**: beacon holder 切断で最古参クライアントが自動昇格。ハートビート方式 (1s ping / 2.5s timeout、Stage G)。人間の respawn timer は owner がローカル保持で再構築不要。2026-04-18 に `useBeaconMigration` hook + `isMigrating` flag を削除、LH owner 書き換えは `PeerProvider.assumeHostRole` inline に集約し、LH 死亡中の respawn 再 schedule は tick poll 化で不要化 (design/state-ui.md §「migration 堅牢化リファクタ」 の「assumeHostRole inline 集約」)。`hostMigration` メッセージは Stage H で完全削除済。
+**ホストマイグレーション**: beacon holder 切断で最古参クライアントが自動昇格。ハートビート方式 (1s ping / 2.5s timeout、Stage G)。 見張りは今のホストから最初の ping が届いた後に掛け (それまでは入室の期限 15s)、 「新しいホストを待つ」 の後はそのホストの ping で掛け直す (2026-12、 `design/network-recovery.md` 軸 10)。人間の respawn timer は owner がローカル保持で再構築不要。2026-04-18 に `useBeaconMigration` hook + `isMigrating` flag を削除、LH owner 書き換えは `PeerProvider.assumeHostRole` inline に集約し、LH 死亡中の respawn 再 schedule は tick poll 化で不要化 (design/state-ui.md §「migration 堅牢化リファクタ」 の「assumeHostRole inline 集約」)。`hostMigration` メッセージは Stage H で完全削除済。
 
 `assumeHostRole` の責任 (single source of truth): (a) `clearBeaconHolder` + `setAsBeaconHolder`、(b) `registerStandardHandlers`、(c) **LH ownerId を newHostId に rewrite** (sync `setPlayers` で次 RAF tick の useGameLoop が `lh.ownerId === myId` を即読む → LH 沈黙窓ゼロ)、(d) **`peerOrderRef.current` から自分を filter** (旧 host の最後の ping から自分含むリストを継承するため、host の peerOrder = 非自分 peers の不変条件を eager に維持)、(e) `setRoleVersion` bump で role-dependent effects 再評価。`RelativisticGame` の init effect は LH ownership 操作をしない (二重実装回避、2026-04-19)。
 
