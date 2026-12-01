@@ -1,0 +1,10 @@
+{
+  "name": "lorentzarena-signaling-drop-repro",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "peer": "1.0.2",
+    "puppeteer-core": "^23.0.0"
+  }
+}
